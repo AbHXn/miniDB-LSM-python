@@ -6,13 +6,11 @@ import json
 class Compact:
     INDEX_EVERY = 16
 
-    def __init__(self, wdir, seq, dlimit=500, workers=2):
+    def __init__(self, wdir, dlimit=500, workers=2):
         self.wdir = wdir
         self.sst_files = []
-        self.seq = seq
         self.workers = workers
         self.dlimit = dlimit 
-        self._load_sst()
 
     @staticmethod
     def _seq(path):
@@ -30,7 +28,7 @@ class Compact:
             data.append((key, val))
         return data
 
-    def process(self, sst1, sst2):
+    def _process_helper(self, sst1, sst2):
         if self._seq(sst1) > self._seq(sst2):
             sst1, sst2 = sst2, sst1
 
@@ -105,7 +103,7 @@ class Compact:
             os.remove(old_idx)
         return sst2
 
-    def _load_sst(self):
+    def process(self):
         files = sorted((
                     os.path.join(self.wdir, file)
                     for file in os.listdir(self.wdir)
@@ -114,7 +112,7 @@ class Compact:
         with ProcessPoolExecutor(max_workers=self.workers) as executor:
             while len(files) > 1:
                 futures = [
-                    executor.submit(self.process, files[i], files[i + 1])
+                    executor.submit(self._process_helper, files[i], files[i + 1])
                     for i in range(0, len(files) - 1, 2)
                 ]
                 merged = [ft.result() for ft in futures]
@@ -122,6 +120,3 @@ class Compact:
                     merged.append(files[-1])
                 files = merged
         self.sst_files = files
-
-if __name__ == "__main__":
-    test = Compact("test", 16)

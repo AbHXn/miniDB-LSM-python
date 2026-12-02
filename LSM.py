@@ -1,5 +1,6 @@
 """A minimal LSM tree key-value store."""
 from BloomFilter import BloomFilter
+from Compact import Compact
 import bisect
 import json
 import os
@@ -89,12 +90,11 @@ class LSMTree:
     def __init__(self, directory, memtable_limit=1000, compact_at=4):
         self.dir = directory
         os.makedirs(directory, exist_ok=True)
-
         self.memtable_limit = memtable_limit
         self.memtable = {}
-        self.sstables = []  # oldest -> newest
-        
+        self.sstables = [] 
         self.compact_at = compact_at
+        self.compact = Compact(directory)
         self.seq = 0
         self._load_sstables()
         self._wal_path = os.path.join(directory, "wal.log")
@@ -167,20 +167,9 @@ class LSMTree:
         open(self._wal_path, "wb").close()  # truncate WAL
         self._wal = open(self._wal_path, "ab")
         if len(self.sstables) >= self.compact_at:
-            self.compact()
-
-    def compact(self):
-        merged = {}
-        for sst in self.sstables:
-            for k, v in sst.items():
-                merged[k] = v
-        live = sorted((k, v) for k, v in merged.items() if v is not TOMBSTONE)
-        old = self.sstables
-        path = os.path.join(self.dir, f"{self.seq:08d}.sst")
-        self.seq += 1
-        self.sstables = [SSTable.write(path, live)]
-        for s in old:
-            os.remove(s.path)
+            self.compact.process()
+            self.sstables.clear()
+            self._load_sstables()
 
     def close(self):
         self.flush()
@@ -200,7 +189,7 @@ if __name__ == "__main__":
 
     d = "test"
     try:
-        db = LSMTree(d, memtable_limit=50, compact_at=300000)
+        db = LSMTree(d, memtable_limit=50, compact_at=3)
         for i in range(500):
             db.put(f"key{i:04d}", i)
         for i in range(0, 500, 5):
@@ -214,7 +203,7 @@ if __name__ == "__main__":
         assert [k for k, _ in db.scan("key0010", "key0014")] == ["key0011", "key0012", "key0013"]
         # crash recovery: reopen without close() so the WAL is replayed
         db._wal.close()
-        db2 = LSMTree(d, memtable_limit=50, compact_at=3000000)
+        db2 = LSMTree(d, memtable_limit=50, compact_at=3)
         assert db2.get("key0001") == "updated" and db2.get("key0000") is None
         assert len(list(db2.scan())) == 400
         db2.close()
